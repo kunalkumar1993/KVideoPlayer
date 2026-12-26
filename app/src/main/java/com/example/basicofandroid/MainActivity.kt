@@ -13,6 +13,7 @@ import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.media.browse.MediaBrowser
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -58,24 +59,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.lazy.itemsIndexed
-import com.example.basicofandroid.viewModel.HlsPlaylistViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContentProviderCompat
 import androidx.core.content.ContentProviderCompat.requireContext
 import androidx.core.view.WindowInsetsCompat
@@ -87,6 +84,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Lifecycling
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -110,7 +108,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class MainActivity : ComponentActivity() {
 
-  /*  private var bluetoothServer: BluetoothServer? = null
+    private var bluetoothServer: BluetoothServer? = null
     private var serverStatus by mutableStateOf("Server Stopped")
 
     private var webRtcClient: WebRtcClient? = null
@@ -219,7 +217,7 @@ class MainActivity : ComponentActivity() {
         if (webRtcClient == null) {
             webRtcClient = WebRtcClient(this, peerConnectionObserver)
         }
-        
+
         // Start Bluetooth Classic Server when scanning or interacting
         if (bluetoothServer == null) {
             bluetoothServer = BluetoothServer(bluetoothAdapter) { socket ->
@@ -274,15 +272,32 @@ class MainActivity : ComponentActivity() {
         webRtcClient?.close()
         bluetoothServer?.stop()
     }
-*/
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             BasicOfAndroidTheme {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        HlsPlaylistScreen()
+                    Column(modifier = Modifier.padding(innerPadding)) {
+                        Row(modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)) {
+                            /*MyExoPlayer(
+                                videoUri = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
+                            )*/
+                            HLSPlayerScreen()
+                        }
+
+                    /*    BLEScannerScreen(
+                            isScanning = isScanning,
+                            discoveredDevices = discoveredDevices,
+                            connectionStatus = connectionStatus,
+                            onStartScan = { startScan() },
+                            onStopScan = { stopScan() },
+                            onDeviceClick = { connectToDevice(it) },
+                            modifier = Modifier.weight(1f)
+                        )*/
                     }
                 }
             }
@@ -292,176 +307,69 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(UnstableApi::class)
 @Composable
-fun HlsPlaylistScreen(
-    context: Context = LocalContext.current,
-    viewModel: HlsPlaylistViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
-        HlsPlaylistViewModel(context)
-    }
-) {
-    val uiState by viewModel.uiState.collectAsState()
+fun MyExoPlayer(videoUri: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lifeCycleOwner = LocalLifecycleOwner.current
+    val myExoPlayer = remember { ExoPlayer.Builder(context).build() }
+    var isPlaying by remember { mutableStateOf(myExoPlayer.isPlaying) }
+    var durationMS by remember { mutableLongStateOf(0L) }
+    var currentPosMS by remember { mutableLongStateOf(0L) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color.Black)
-        ) {
-            PlayerSurface(
-                player = viewModel.player,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            if (uiState.isBuffering) {
-                androidx.compose.material3.CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color.White
-                )
+    DisposableEffect(myExoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
             }
-
-            uiState.errorMessage?.let { error ->
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.8f))
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(text = error, color = Color.Red, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(onClick = { viewModel.retry() }) {
-                        Text("Retry")
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                val duration = uiState.durationMs
-                val position = uiState.positionMs
-                val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-
-                Slider(
-                    value = fraction,
-                    onValueChange = { value ->
-                        if (duration > 0L) {
-                            viewModel.seekTo((value * duration).toLong())
-                        }
-                    }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { viewModel.togglePlayPause() }) {
-                            Text(
-                                text = if (uiState.isPlaying) "❚❚" else "▶",
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                        IconButton(onClick = { viewModel.seekTo((position - 10_000L).coerceAtLeast(0L)) }) {
-                            Text("-10s", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        }
-                        IconButton(onClick = { viewModel.seekTo((position + 10_000L).coerceAtMost(duration)) }) {
-                            Text("+10s", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-
-                    IconButton(onClick = { viewModel.setFullscreen(true) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Fullscreen,
-                            contentDescription = "Enter fullscreen",
-                            tint = Color.White
-                        )
-                    }
-
-                    Text(
-                        text = "${formateDuration(position)} / ${formateDuration(duration)}",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val d = myExoPlayer.duration
+                if (d > 0) durationMS = d
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "HLS Playlist",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
-
-        /*LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            itemsIndexed(uiState.videos) { index, video ->
-                val isSelected = index == uiState.selectedIndex
-                androidx.compose.material3.Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.selectVideo(index) },
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = video.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = video.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                }
-            }
-        }*/
+        myExoPlayer.addListener(listener)
+        onDispose {
+            myExoPlayer.removeListener(listener)
+            myExoPlayer.release()
+        }
     }
 
-    if (uiState.isFullscreen) {
-        Dialog(
-            onDismissRequest = { viewModel.setFullscreen(false) },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+    LaunchedEffect(myExoPlayer, isPlaying) {
+        while (true) {
+            val d = myExoPlayer.duration
+            if (d > 0) durationMS = d
+            currentPosMS = myExoPlayer.currentPosition.coerceAtLeast(0L)
+            delay(250L)
+        }
+    }
+
+    LaunchedEffect(videoUri) {
+        myExoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
+        myExoPlayer.prepare()
+        myExoPlayer.playWhenReady = true
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(Color.Black)
+    ) {
+        PlayerSurface(player = myExoPlayer, modifier = Modifier.fillMaxSize())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(Color.Black.copy(alpha = 0.5f))
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            FullScreenSystemUI(isFullScreen = true)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-            ) {
-                PlayerSurface(
-                    player = viewModel.player,
-                    modifier = Modifier.fillMaxSize()
-                )
-                IconButton(
-                    onClick = { viewModel.setFullscreen(false) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FullscreenExit,
-                        contentDescription = "Exit fullscreen",
-                        tint = Color.White
-                    )
-                }
+            IconButton(onClick = { if (myExoPlayer.isPlaying) myExoPlayer.pause() else myExoPlayer.play() }) {
+                Text(text = if (isPlaying) "❚❚" else "▶", color = Color.White)
             }
+            Text(
+                text = "${formateDuration(currentPosMS)} / ${formateDuration(durationMS)}",
+                color = Color.White
+            )
         }
     }
 }
@@ -473,12 +381,99 @@ private fun formateDuration(ms: Long): String {
     val seconds = totalSec % 60
     return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
 }
+@OptIn(UnstableApi::class)
+@Composable
+fun HLSPlayerScreen(){
+    val context = LocalContext.current
+    var isBuffering by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(false) }
+
+    val player = remember {
+        ExoPlayer.Builder(context).build().apply {
+            playWhenReady = true
+        }
+    }
+
+    val hlsUrl = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+
+    LaunchedEffect(player) {
+        val mediaItem = MediaItem.Builder()
+            .setUri(hlsUrl)
+            .setMimeType(MimeTypes.APPLICATION_M3U8)
+            .build()
+        player.setMediaItem(mediaItem)
+        player.prepare()
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(Color.Black)
+        ) {
+            PlayerSurface(player = player, modifier = Modifier.fillMaxSize())
+
+            if (isBuffering) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        if (player.isPlaying) {
+                            player.pause()
+                        } else {
+                            player.play()
+                        }
+                    }
+                ) {
+                    Text(if (isPlaying) "Pause" else "Play")
+                }
+
+                Text(
+                    text = when {
+                        isBuffering -> "Buffering..."
+                        isPlaying -> "Playing"
+                        else -> "Paused"
+                    },
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
 @Composable
 fun FullScreenSystemUI(isFullScreen:Boolean){
     val context = LocalContext.current
     val activity = context.findActivity() ?: return
     DisposableEffect(isFullScreen,activity) {
-    val window = activity.window
+        val window = activity.window
         val controller = WindowInsetsControllerCompat(window,window.decorView)
         val previousOrientation = activity.requestedOrientation
         if(isFullScreen){
@@ -518,7 +513,7 @@ fun BLEScannerScreen(
     val context = LocalContext.current
     Column(modifier = modifier.padding(16.dp)) {
         Text(text = "Status: $connectionStatus", style = MaterialTheme.typography.titleLarge)
-        
+
         Button(
             onClick = { if (isScanning) onStopScan() else onStartScan()
                 scope.launch { getResult()/*checkCoroutineLaunch(context)*/ }
@@ -568,7 +563,7 @@ suspend fun fetchUser():String{
     return "kunal kumar"
 }
 suspend fun fetchUserOrder():List<String>{
-delay(1200L)
+    delay(1200L)
     return listOf("Order1, Order2, Order3")
 }
 suspend fun getResult() = coroutineScope{
